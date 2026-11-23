@@ -420,7 +420,12 @@
           seen.add(t.id);
           return true;
         });
-        tm.myTasks = tm.tasks.filter(t => t.owner_employee_id === myEmpId);
+        tm.myTasks = tm.tasks.filter(t => 
+          Number(t.owner_employee_id) === Number(myEmpId) ||
+          Number(t.created_by_employee_id) === Number(myEmpId) ||
+          Number(t.creator_user_id) === Number(myEmpId) ||
+          Number(t.reviewer_employee_id) === Number(myEmpId)
+        );
         tm.capacity = d.capacity;
         tm.crmWorkload = d.crmWorkload || (d.capacity?.crmWorkload) || { items: [], totalEstimatedMinutes: 0, actualLoggedMinutes: 0, teamName: '' };
         tm.activeTimers = d.activeTimers || [];
@@ -488,7 +493,12 @@
       return true;
     });
     const myEmpId = (session && (session.employeeId || session.employee_id)) || null;
-    tm.myTasks = tm.tasks.filter(t => t.owner_employee_id === myEmpId);
+    tm.myTasks = tm.tasks.filter(t => 
+      Number(t.owner_employee_id) === Number(myEmpId) ||
+      Number(t.created_by_employee_id) === Number(myEmpId) ||
+      Number(t.creator_user_id) === Number(myEmpId) ||
+      Number(t.reviewer_employee_id) === Number(myEmpId)
+    );
   }
 
   window.tmReloadData = async function() {
@@ -1156,8 +1166,13 @@
         filtered = filtered.filter(t => String(t.owner_employee_id) === String(tm.assigneeFilter));
       }
     } else {
-      // Regular employee can ONLY see their own tasks
-      filtered = filtered.filter(t => Number(t.owner_employee_id) === Number(myEmpId));
+      // Regular employee can see tasks assigned to them, created by them, or reviewing
+      filtered = filtered.filter(t => 
+        Number(t.owner_employee_id) === Number(myEmpId) ||
+        Number(t.created_by_employee_id) === Number(myEmpId) ||
+        Number(t.creator_user_id) === Number(myEmpId) ||
+        Number(t.reviewer_employee_id) === Number(myEmpId)
+      );
     }
 
     // Assigned By (Created By) Filter
@@ -3008,13 +3023,15 @@
       });
       tmCloseModal('tmFormModal');
       toast('Task successfully created!');
-      if (tm.assigneeFilter && tm.assigneeFilter !== 'all') {
-        await tmSetAssigneeFilter(tm.assigneeFilter);
-      }
-      if (tm.adminSelectedEmployeeId && tm.adminSelectedEmployeeId !== 'self') {
-        await tmSelectAdminResourceView(tm.adminSelectedEmployeeId);
+      const admin = isTaskAdmin();
+      if (admin && payload.owner_employee_id && String(payload.owner_employee_id) !== String(myEmpId)) {
+        tm.adminSelectedEmployeeId = String(payload.owner_employee_id);
+        tm.assigneeFilter = String(payload.owner_employee_id);
       }
       await tmLoadAll();
+      if (admin && payload.owner_employee_id && String(payload.owner_employee_id) !== String(myEmpId)) {
+        await tmSelectAdminResourceView(payload.owner_employee_id);
+      }
     } catch (err) {
       alert(`Could not create task: ${err.message}`);
       if (submitBtn) {
