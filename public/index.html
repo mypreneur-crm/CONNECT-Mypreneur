@@ -4788,7 +4788,7 @@
 
   <div id="toast" class="toast" role="status"></div>
 
-  <script src="/tasks-app.js?v=20261126_02"></script>
+  <script src="/tasks-app.js?v=20261126_03"></script>
   <script src="/messenger-app.js?v=20261119_01"></script>
 
   <script>
@@ -9007,30 +9007,34 @@
     let settingsActiveRole = '';
     let settingsLoading = false;
     let settingsSaving = false;
+    let settingsQ = '';
+    let settingsCat = 'all';
+    let settingsStatus = 'all';
 
     function viewSettings() {
       if (!isAdmin()) {
         return `<div class="page-head">
-          <div class="page-icon" style="background:#EF4444">${ic('shield')}</div>
-          <div><h2>Settings</h2><p>Access Denied. Only administrators can access portal settings.</p></div>
+          <div class="page-icon" style="background:var(--sidebar)">${ic('shield')}</div>
+          <div><h2>Settings</h2><p>This section is available to the Admin only.</p></div>
         </div>${roNote('Administrator access is required to view or modify portal settings.')}`;
       }
 
       return `
-        <div class="page-head" style="margin-bottom:24px;">
-          <div class="page-icon" style="background:linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)">${ic('cog')}</div>
+        <div class="page-head">
+          <div class="page-icon" style="background:var(--sidebar)">${ic('cog')}</div>
           <div>
-            <h2>Settings &amp; Role Menu Configuration</h2>
-            <p>Configure which sidebar menus are visible and accessible for each role across Connect.</p>
+            <h2>Role Menu Settings</h2>
+            <p>Configure which sidebar menus are visible and accessible for each user role.</p>
           </div>
+          <span class="count-pill" id="settingsMenuCount">15 Menus</span>
+          <span class="spacer"></span>
+          <button class="btn btn-primary" id="settingsSaveTopBtn">${ic('check', 'width:16px;height:16px')}Save Configuration</button>
         </div>
 
-        <div id="settingsContainer" style="max-width:1200px; margin:0 auto;">
-          <div id="settingsContent" style="min-height:300px; display:flex; align-items:center; justify-content:center; color:var(--muted);">
-            <div style="text-align:center; padding:50px;">
-              <div style="width:36px; height:36px; border:3px solid var(--border); border-top-color:var(--cyan); border-radius:50%; animation:spin 1s linear infinite; margin:0 auto 14px;"></div>
-              <div>Loading role configurations...</div>
-            </div>
+        <div id="settingsContent">
+          <div style="text-align:center; padding:60px 20px; color:var(--muted);">
+            <div style="width:36px; height:36px; border:3px solid var(--border); border-top-color:var(--cyan); border-radius:50%; animation:spin 1s linear infinite; margin:0 auto 14px;"></div>
+            <div>Loading menu configuration...</div>
           </div>
         </div>
       `;
@@ -9080,126 +9084,185 @@
       const currentRoleObj = settingsRoles.find(r => r.role_name === settingsActiveRole) || { role_name: settingsActiveRole, description: '' };
       const currentPerms = settingsRolePermissions[settingsActiveRole] || {};
 
-      // Role Tabs HTML
-      const tabsHtml = `
-        <div style="background:#fff; border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:20px; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
-          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
-            <div style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; color:var(--muted);">
-              Select Role to Configure
-            </div>
-            <div style="font-size:12px; color:var(--muted);">${settingsRoles.length} Roles available</div>
-          </div>
-          <div style="display:flex; flex-wrap:wrap; gap:8px;">
-            ${settingsRoles.map(r => {
-              const isActive = r.role_name === settingsActiveRole;
-              return `
-                <button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-ghost'}" data-role="${esc(r.role_name)}" style="border-radius:10px; padding:8px 16px; font-size:13px; font-weight:${isActive ? '700' : '600'};">
-                  ${esc(r.role_name)}
-                </button>
-              `;
-            }).join('')}
-          </div>
-          ${currentRoleObj.description ? `
-            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); font-size:13px; color:var(--text-sub, #64748B); display:flex; align-items:center; gap:8px;">
-              <span style="font-weight:600; color:var(--text);">Role Scope:</span>
-              <span>${esc(currentRoleObj.description)}</span>
-            </div>
-          ` : ''}
-        </div>
-      `;
+      // Filtered items
+      const q = settingsQ.trim().toLowerCase();
+      const filtered = settingsMenuItems.filter(item => {
+        const matchQ = !q || (item.label + ' ' + (item.description || '') + ' ' + (item.category || '') + ' ' + item.id).toLowerCase().includes(q);
+        const matchCat = settingsCat === 'all' || item.category === settingsCat;
+        const isVisible = Boolean(currentPerms[item.id]);
+        const matchStatus = settingsStatus === 'all' || (settingsStatus === 'visible' ? isVisible : !isVisible);
+        return matchQ && matchCat && matchStatus;
+      });
 
-      // Quick Actions Toolbar
-      const toolbarHtml = `
-        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px;">
-          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
-            <button type="button" class="btn btn-ghost" id="btnEnableAllMenus" style="padding:7px 14px; font-size:12px;">
-              ${ic('check', 'width:14px;height:14px')} Enable All
-            </button>
-            <button type="button" class="btn btn-ghost" id="btnDisableOptionalMenus" style="padding:7px 14px; font-size:12px;">
-              ${ic('x', 'width:14px;height:14px')} Disable All Optional
-            </button>
-            <button type="button" class="btn btn-ghost" id="btnResetRoleMenus" style="padding:7px 14px; font-size:12px;">
-              Reset to Defaults
-            </button>
-          </div>
-          <div>
-            <button type="button" class="btn btn-primary" id="btnSaveMenuSettings" style="padding:9px 24px; font-size:14px;" ${settingsSaving ? 'disabled' : ''}>
-              ${settingsSaving ? 'Saving Changes...' : (ic('check', 'width:16px;height:16px') + ' Save Configuration')}
-            </button>
-          </div>
-        </div>
-      `;
+      const totalCount = settingsMenuItems.length;
+      let visibleCount = 0;
+      settingsMenuItems.forEach(item => { if (currentPerms[item.id]) visibleCount++; });
+      const hiddenCount = totalCount - visibleCount;
 
-      // Menu Cards Grid
-      const cardsHtml = `
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:14px; margin-bottom:24px;">
-          ${settingsMenuItems.map(item => {
-            const isChecked = Boolean(currentPerms[item.id]);
-            const menuDef = MENU.find(m => m.id === item.id);
-            const iconSvg = ic(menuDef?.icon || 'grid', 'width:18px;height:18px');
+      // Update count pill in page-head
+      const pill = $('#settingsMenuCount');
+      if (pill) pill.textContent = visibleCount + ' of ' + totalCount + ' visible';
+
+      // Unique categories for filter dropdown
+      const categories = Array.from(new Set(settingsMenuItems.map(m => m.category || 'General'))).filter(Boolean);
+
+      // HTML Structure using EXACT Connect classes (toolbar, table-panel, table, status-pill, etc.)
+      container.innerHTML = `
+        <!-- Role Switcher Tabs -->
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+          <span style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-right:4px;">Role:</span>
+          ${settingsRoles.map(r => {
+            const isActive = r.role_name === settingsActiveRole;
             return `
-              <div class="settings-menu-card" style="background:#fff; border:1.5px solid ${isChecked ? '#38BDF8' : 'var(--border)'}; border-radius:12px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; transition:all .15s ease; box-shadow:${isChecked ? '0 4px 14px rgba(56,182,255,0.1)' : '0 1px 3px rgba(0,0,0,0.02)'};">
-                <div>
-                  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-                    <div style="display:flex; align-items:center; gap:10px;">
-                      <div style="width:36px; height:36px; border-radius:9px; display:flex; align-items:center; justify-content:center; background:${isChecked ? '#E0F2FE' : '#F1F5F9'}; color:${isChecked ? '#0284C7' : '#64748B'};">
-                        ${iconSvg}
-                      </div>
-                      <div>
-                        <div style="font-weight:700; font-size:14px; color:var(--text);">${esc(item.label)}</div>
-                        <div style="font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase;">${esc(item.category || 'Feature')}</div>
-                      </div>
-                    </div>
-                    <label class="switch" style="position:relative; display:inline-block; width:44px; height:24px; margin:0; flex-shrink:0;">
-                      <input type="checkbox" class="menu-toggle-input" data-menu-id="${esc(item.id)}" ${isChecked ? 'checked' : ''} style="opacity:0; width:0; height:0;">
-                      <span class="slider" style="position:absolute; cursor:pointer; inset:0; background-color:${isChecked ? '#0EA5E9' : '#CBD5E1'}; transition:.2s; border-radius:24px;">
-                        <span style="position:absolute; content:''; height:18px; width:18px; left:${isChecked ? '23px' : '3px'}; bottom:3px; background-color:white; transition:.2s; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,0.25); display:block;"></span>
-                      </span>
-                    </label>
-                  </div>
-                  <p style="font-size:12.5px; color:var(--text-sub, #64748B); line-height:1.45; margin:0 0 10px 0;">
-                    ${esc(item.description)}
-                  </p>
-                </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; padding-top:10px; border-top:1px solid #F1F5F9; font-size:12px;">
-                  <span style="font-weight:600; color:${isChecked ? '#0284C7' : '#94A3B8'}; display:flex; align-items:center; gap:4px;">
-                    <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${isChecked ? '#0EA5E9' : '#CBD5E1'};"></span>
-                    ${isChecked ? 'Visible in Sidebar' : 'Hidden from Role'}
-                  </span>
-                  <span style="font-family:monospace; font-size:11px; color:#94A3B8;">#/${esc(item.id)}</span>
-                </div>
-              </div>
+              <button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-ghost'} btn-role-tab" data-role="${esc(r.role_name)}" style="padding:7px 16px;font-size:13px;border-radius:10px;">
+                ${esc(r.role_name)}
+              </button>
             `;
           }).join('')}
         </div>
+
+        <!-- Role Scope Banner -->
+        <div class="form-note show" style="margin-bottom:16px;">
+          ${ic('shield', 'width:15px;height:15px')}
+          <span>Configuring menu access for <b>${esc(settingsActiveRole)}</b> &mdash; ${esc(currentRoleObj.description || 'Standard access')}</span>
+        </div>
+
+        <!-- Toolbar (Exact Connect Design) -->
+        <div class="toolbar">
+          <div class="search-mini">
+            ${ic('search')}<input id="settingsSearch" type="text" placeholder="Search menu title, route or category..." value="${esc(settingsQ)}">
+          </div>
+          <select id="settingsCat">
+            <option value="all">All Categories</option>
+            ${categories.map(c => `<option value="${esc(c)}"${settingsCat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+          <select id="settingsStatus">
+            <option value="all"${settingsStatus === 'all' ? ' selected' : ''}>All Visibility</option>
+            <option value="visible"${settingsStatus === 'visible' ? ' selected' : ''}>Visible Only</option>
+            <option value="hidden"${settingsStatus === 'hidden' ? ' selected' : ''}>Hidden Only</option>
+          </select>
+          <button class="btn btn-ghost" id="settingsEnableAllBtn" style="padding:9px 14px;font-size:13px;">${ic('check', 'width:14px;height:14px')} Enable All</button>
+          <button class="btn btn-ghost" id="settingsDisableOptionalBtn" style="padding:9px 14px;font-size:13px;">${ic('x', 'width:14px;height:14px')} Disable Optional</button>
+          <button class="btn btn-ghost" id="settingsResetBtn" style="padding:9px 14px;font-size:13px;">Reset Defaults</button>
+        </div>
+
+        <!-- Table Panel (Exact Connect Design) -->
+        <div class="table-panel">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:230px;">Menu Name</th>
+                  <th style="width:160px;">Category</th>
+                  <th>Description</th>
+                  <th style="width:130px;">Route URL</th>
+                  <th style="width:120px;">Visibility</th>
+                  <th style="width:130px;text-align:right;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="settingsRows">
+                ${filtered.length === 0 ? `
+                  <tr>
+                    <td colspan="6">
+                      <div class="table-empty">No menu items match your search or filters.</div>
+                    </td>
+                  </tr>
+                ` : filtered.map(item => {
+                  const isVisible = Boolean(currentPerms[item.id]);
+                  const menuDef = MENU.find(m => m.id === item.id) || { icon: 'grid' };
+                  return `
+                    <tr>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:10px;">
+                          <div style="width:32px;height:32px;border-radius:8px;background:var(--bg);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;color:var(--navy);flex-shrink:0;">
+                            ${ic(menuDef.icon || 'grid', 'width:16px;height:16px')}
+                          </div>
+                          <span class="t-title">${esc(item.label)}</span>
+                        </div>
+                      </td>
+                      <td>${badge(item.category || 'General')}</td>
+                      <td><span class="t-url" style="max-width:320px;" title="${esc(item.description)}">${esc(item.description)}</span></td>
+                      <td><code style="background:var(--bg);padding:3px 8px;border-radius:6px;font-size:12px;color:var(--muted);border:1px solid var(--border);">#/${esc(item.id)}</code></td>
+                      <td>
+                        <span class="status-pill ${isVisible ? 'on' : 'off'}">${isVisible ? 'Visible' : 'Hidden'}</span>
+                      </td>
+                      <td style="text-align:right;">
+                        <button type="button" class="btn ${isVisible ? 'btn-ghost' : 'btn-primary'} btn-toggle-menu" data-menu-id="${esc(item.id)}" style="padding:6px 14px;font-size:12px;border-radius:8px;min-width:76px;">
+                          ${isVisible ? 'Hide' : 'Show'}
+                        </button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="table-foot" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <span>Showing <b>${filtered.length}</b> of <b>${totalCount}</b> menus for <b>${esc(settingsActiveRole)}</b> (${visibleCount} visible, ${hiddenCount} hidden)</span>
+            <button class="btn btn-primary" id="settingsSaveBottomBtn" ${settingsSaving ? 'disabled' : ''}>
+              ${settingsSaving ? 'Saving Changes...' : (ic('check', 'width:15px;height:15px') + ' Save ' + esc(settingsActiveRole) + ' Configuration')}
+            </button>
+          </div>
+        </div>
       `;
 
-      container.innerHTML = tabsHtml + toolbarHtml + cardsHtml;
-
-      // Event handlers: Role Tab Switch
-      container.querySelectorAll('button[data-role]').forEach(btn => {
+      // Event Listeners: Role Switcher
+      container.querySelectorAll('.btn-role-tab').forEach(btn => {
         btn.addEventListener('click', () => {
           settingsActiveRole = btn.getAttribute('data-role');
           renderSettingsInterface();
         });
       });
 
-      // Event handlers: Toggle Checkbox
-      container.querySelectorAll('.menu-toggle-input').forEach(chk => {
-        chk.addEventListener('change', () => {
-          const menuId = chk.getAttribute('data-menu-id');
+      // Event Listeners: Search
+      const searchInput = $('#settingsSearch');
+      if (searchInput) {
+        searchInput.addEventListener('input', e => {
+          settingsQ = e.target.value;
+          renderSettingsInterface();
+          const inp = $('#settingsSearch');
+          if (inp) {
+            inp.focus();
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+          }
+        });
+      }
+
+      // Event Listeners: Category Filter
+      const catSelect = $('#settingsCat');
+      if (catSelect) {
+        catSelect.addEventListener('change', e => {
+          settingsCat = e.target.value;
+          renderSettingsInterface();
+        });
+      }
+
+      // Event Listeners: Status Filter
+      const statusSelect = $('#settingsStatus');
+      if (statusSelect) {
+        statusSelect.addEventListener('change', e => {
+          settingsStatus = e.target.value;
+          renderSettingsInterface();
+        });
+      }
+
+      // Event Listeners: Toggle Menu
+      container.querySelectorAll('.btn-toggle-menu').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const menuId = btn.getAttribute('data-menu-id');
           if (!settingsRolePermissions[settingsActiveRole]) {
             settingsRolePermissions[settingsActiveRole] = {};
           }
-          settingsRolePermissions[settingsActiveRole][menuId] = chk.checked;
+          const current = Boolean(settingsRolePermissions[settingsActiveRole][menuId]);
+          settingsRolePermissions[settingsActiveRole][menuId] = !current;
           renderSettingsInterface();
         });
       });
 
-      // Enable All
-      const btnEnable = $('#btnEnableAllMenus');
-      if (btnEnable) {
-        btnEnable.addEventListener('click', () => {
+      // Event Listeners: Enable All
+      const btnEnableAll = $('#settingsEnableAllBtn');
+      if (btnEnableAll) {
+        btnEnableAll.addEventListener('click', () => {
           if (!settingsRolePermissions[settingsActiveRole]) settingsRolePermissions[settingsActiveRole] = {};
           settingsMenuItems.forEach(item => {
             settingsRolePermissions[settingsActiveRole][item.id] = true;
@@ -9208,20 +9271,21 @@
         });
       }
 
-      // Disable Optional
-      const btnDisable = $('#btnDisableOptionalMenus');
-      if (btnDisable) {
-        btnDisable.addEventListener('click', () => {
+      // Event Listeners: Disable Optional
+      const btnDisableOptional = $('#settingsDisableOptionalBtn');
+      if (btnDisableOptional) {
+        btnDisableOptional.addEventListener('click', () => {
           if (!settingsRolePermissions[settingsActiveRole]) settingsRolePermissions[settingsActiveRole] = {};
           settingsMenuItems.forEach(item => {
+            // Keep dashboard enabled by default, disable others
             settingsRolePermissions[settingsActiveRole][item.id] = (item.id === 'dashboard');
           });
           renderSettingsInterface();
         });
       }
 
-      // Reset to Defaults
-      const btnReset = $('#btnResetRoleMenus');
+      // Event Listeners: Reset Defaults
+      const btnReset = $('#settingsResetBtn');
       if (btnReset) {
         btnReset.addEventListener('click', () => {
           const defaults = {
@@ -9240,39 +9304,48 @@
         });
       }
 
-      // Save Changes
-      const btnSave = $('#btnSaveMenuSettings');
-      if (btnSave) {
-        btnSave.addEventListener('click', async () => {
-          if (settingsSaving) return;
-          settingsSaving = true;
-          btnSave.disabled = true;
-          btnSave.textContent = 'Saving Changes...';
-          try {
-            const perms = settingsRolePermissions[settingsActiveRole] || {};
-            const res = await apiRequest('/api/settings/menu-permissions', {
-              method: 'POST',
-              body: {
-                role_name: settingsActiveRole,
-                permissions: perms
-              }
-            });
-            toast(res.message || 'Configuration saved successfully');
-            if (res.userMenuPermissions) {
-              window.userMenuPermissions = res.userMenuPermissions;
-              renderSidebar();
+      // Save Handler
+      const handleSave = async () => {
+        if (settingsSaving) return;
+        settingsSaving = true;
+        const topBtn = $('#settingsSaveTopBtn');
+        const botBtn = $('#settingsSaveBottomBtn');
+        if (topBtn) { topBtn.disabled = true; topBtn.textContent = 'Saving...'; }
+        if (botBtn) { botBtn.disabled = true; botBtn.textContent = 'Saving...'; }
+        try {
+          const perms = settingsRolePermissions[settingsActiveRole] || {};
+          const res = await apiRequest('/api/settings/menu-permissions', {
+            method: 'POST',
+            body: {
+              role_name: settingsActiveRole,
+              permissions: perms
             }
-          } catch (err) {
-            toast('Failed to save: ' + err.message);
-          } finally {
-            settingsSaving = false;
-            if (btnSave) {
-              btnSave.disabled = false;
-              renderSettingsInterface();
-            }
+          });
+          toast(res.message || 'Menu configuration saved successfully');
+          if (res.userMenuPermissions) {
+            window.userMenuPermissions = res.userMenuPermissions;
+            renderSidebar();
           }
-        });
-      }
+        } catch (err) {
+          toast('Failed to save: ' + err.message);
+        } finally {
+          settingsSaving = false;
+          if (topBtn) {
+            topBtn.disabled = false;
+            topBtn.innerHTML = ic('check', 'width:16px;height:16px') + 'Save Configuration';
+          }
+          if (botBtn) {
+            botBtn.disabled = false;
+          }
+          renderSettingsInterface();
+        }
+      };
+
+      const topSave = $('#settingsSaveTopBtn');
+      if (topSave) topSave.onclick = handleSave;
+
+      const botSave = $('#settingsSaveBottomBtn');
+      if (botSave) botSave.onclick = handleSave;
     }
 
     /* ---------- Wiring after each render ---------- */
