@@ -342,10 +342,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           Team Workload Planner
         </button>
-        <button class="tm-tab-btn" id="tabBtn-events" onclick="tmSwitchTab('events')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-          Event Projects
-        </button>
         ` : ''}
         ${canApprove ? `
         <button class="tm-tab-btn" id="tabBtn-approvals" onclick="tmSwitchTab('approvals')">
@@ -507,9 +503,13 @@
   };
 
   window.tmSwitchTab = async function(tabName) {
+    if (tabName === 'events') {
+      location.hash = 'events';
+      return;
+    }
     const admin = isTaskAdmin();
     const canApprove = isExecutiveLeader();
-    if (!admin && (tabName === 'team-capacity' || tabName === 'events')) {
+    if (!admin && tabName === 'team-capacity') {
       tabName = 'my-work';
     }
     if (tabName === 'approvals' && !canApprove) {
@@ -529,16 +529,13 @@
     const container = $tm('tmTabContent');
     if (!container) return;
 
-    if (tm.currentTab === 'my-work') {
+    if (tm.currentTab === 'my-work' || tm.currentTab === 'events') {
       container.innerHTML = renderMyWorkTab();
     } else if (tm.currentTab === 'board') {
       container.innerHTML = renderBoardTab();
     } else if (tm.currentTab === 'team-capacity') {
       container.innerHTML = renderTeamCapacityTab();
       tmLoadTeamCapacity(tm.teamCapacityDate);
-    } else if (tm.currentTab === 'events') {
-      container.innerHTML = renderEventsTab();
-      tmLoadEvents();
     } else if (tm.currentTab === 'approvals') {
       container.innerHTML = renderApprovalsTab();
     }
@@ -1811,33 +1808,56 @@
     }
   }
 
-  function renderEventsTab() {
+  window.viewEventProjects = function() {
+    const admin = isTaskAdmin();
     return `
-    <div style="display:flex;flex-direction:column;gap:18px;">
-      <!-- Header banner with CRM sync & stats -->
-      <div style="background:#FFF;padding:18px 24px;border-radius:14px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;box-shadow:0 1px 4px rgba(0,0,0,0.02);">
-        <div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <h3 style="font-size:17px;font-weight:800;color:var(--navy);margin:0;">Event Project Workspaces</h3>
-            <span class="badge-pill" id="tmEventCountBadge" style="background:#EBF7FF;color:#0284C7;font-weight:700;">${(tm.events || []).length} Events</span>
+    <div class="task-manager-container">
+      <!-- Active Timer Floating Banner -->
+      <div id="tmActiveTimerBanner" style="display:none;" class="active-timer-banner">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <span class="timer-pulse-dot"></span>
+          <div>
+            <strong style="font-size:14px;color:#065F46;">Timer Active: </strong>
+            <span id="tmTimerTaskTitle" style="font-size:13.5px;color:#047857;font-weight:600;"></span>
           </div>
-          <p style="font-size:13px;color:var(--muted);margin:4px 0 0 0;">
-            Live events synced from CRM with lead pipeline tracking and daily cross-team workloads (Sales, Telecallers, Digital, Operations, Support).
-          </p>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <button class="btn btn-secondary btn-sm" onclick="tmSyncCrmEvents()" style="font-weight:700;display:flex;align-items:center;gap:6px;" title="Re-sync latest events and lead pipeline from CRM">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
-            Sync CRM Events
-          </button>
-          <button class="btn btn-primary btn-sm" onclick="tmOpenCreateEventModal()" style="background:var(--navy);color:#FFF;font-weight:700;">
-            + New Event Project
+        <div style="display:flex;align-items:center;gap:16px;">
+          <div id="tmTimerClock" class="timer-clock">00:00:00</div>
+          <button class="btn btn-sm" style="background:#EF4444;color:#FFF;border-radius:8px;padding:6px 14px;font-weight:700;" onclick="tmStopCurrentTimer()">
+            Stop Timer
           </button>
         </div>
       </div>
 
+      <!-- Top Header -->
+      <div class="tm-head">
+        <div class="tm-head-left">
+          <h2>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:24px;height:24px;color:var(--cyan);"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            Event Projects
+          </h2>
+          <p>Live events synced from CRM with lead pipeline tracking and cross-team project workspaces.</p>
+        </div>
+        <div class="tm-actions">
+          <button class="btn btn-secondary" onclick="tmLoadEvents(true)" title="Refresh Events">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            Refresh
+          </button>
+          <button class="btn btn-secondary" onclick="tmSyncCrmEvents()" style="font-weight:700;display:flex;align-items:center;gap:6px;" title="Re-sync latest events and lead pipeline from CRM">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:14px;height:14px;"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+            Sync CRM Events
+          </button>
+          ${admin ? `
+          <button class="btn btn-primary" onclick="tmOpenCreateEventModal()" style="background:var(--cyan);color:#0F0147;font-weight:700;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M12 5v14M5 12h14"/></svg>
+            + New Event Project
+          </button>
+          ` : ''}
+        </div>
+      </div>
+
       <!-- Filter & Search Toolbar -->
-      <div style="background:#FFF;padding:14px 20px;border-radius:12px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+      <div style="background:#FFF;padding:14px 20px;border-radius:12px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;box-shadow:0 1px 3px rgba(0,0,0,0.02);">
         <div style="display:flex;align-items:center;gap:12px;flex:1;min-width:280px;">
           <div style="position:relative;flex:1;max-width:380px;">
             <input type="text" id="tmEventSearchInput" class="dup-search-input" placeholder="Search Code, Name, Location, Type..." value="${escHtml(tm.eventSearchQuery || '')}" oninput="tmOnEventSearchInput(this.value)" style="padding:8px 12px 8px 34px;font-size:13px;width:100%;">
@@ -1864,11 +1884,33 @@
 
       <!-- Events Content Container -->
       <div id="tmEventsViewContainer">
-        <div style="padding:40px;color:var(--muted);text-align:center;background:#FFF;border-radius:12px;border:1px solid var(--border);">Loading events...</div>
+        ${(tm.events && tm.events.length > 0) ? '' : `
+        <div style="padding:48px 20px;text-align:center;color:var(--muted);background:#FFF;border-radius:12px;border:1px solid var(--border);">
+          <div style="display:inline-block;width:32px;height:32px;border:3px solid #E2E8F0;border-top-color:#0284C7;border-radius:50%;animation:tmSpin 0.7s linear infinite;margin-bottom:12px;"></div>
+          <div style="font-weight:600;font-size:14px;color:var(--navy);">Loading Event Projects...</div>
+        </div>`}
       </div>
+
+      <!-- Modal Injection Anchors -->
+      <div id="tmModalAnchor"></div>
     </div>
     `;
+  };
+
+  function renderEventsTab() {
+    return window.viewEventProjects ? window.viewEventProjects() : '';
   }
+
+  window.initEventsView = async function() {
+    startTimerTicker();
+    if (!tm.teamMembers || tm.teamMembers.length === 0) {
+      apiRequest('/api/tasks/team-members').then(res => { tm.teamMembers = res.data || []; }).catch(() => {});
+    }
+    if (!tm.teams || tm.teams.length === 0) {
+      apiRequest('/api/tasks/teams').then(res => { tm.teams = res.data || []; }).catch(() => {});
+    }
+    await tmLoadEvents();
+  };
 
   window.tmSetEventViewMode = function(mode) {
     tm.eventViewMode = mode;
@@ -1885,7 +1927,7 @@
     tmRenderEvents();
   };
 
-  async function tmLoadEvents() {
+  async function tmLoadEvents(showToast = false) {
     try {
       const res = await apiRequest('/api/tasks/events');
       tm.events = res.data || [];
@@ -1893,12 +1935,14 @@
       const badge = $tm('tmEventCountBadge');
       if (badge) badge.innerText = `${tm.events.length} Events`;
       tmRenderEvents();
+      if (showToast && typeof toast === 'function') toast('Event projects refreshed');
     } catch (e) {
       console.error('Error loading events:', e);
       const container = $tm('tmEventsViewContainer');
       if (container) container.innerHTML = `<div style="color:#EF4444;padding:24px;text-align:center;">Failed to load events: ${escHtml(e.message)}</div>`;
     }
   }
+  window.tmLoadEvents = tmLoadEvents;
 
   function getFilteredEvents() {
     let list = tm.events || [];

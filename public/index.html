@@ -4788,7 +4788,7 @@
 
   <div id="toast" class="toast" role="status"></div>
 
-  <script src="/tasks-app.js?v=20261120_04"></script>
+  <script src="/tasks-app.js?v=20261126_01"></script>
   <script src="/messenger-app.js?v=20261119_01"></script>
 
   <script>
@@ -5225,9 +5225,7 @@
       else if (route === 'add') view.innerHTML = viewAdd();
       else if (route === 'manage') view.innerHTML = viewManage();
       else if (route === 'events') {
-        location.hash = 'tasks';
-        setTimeout(() => { if (window.tmSwitchTab) window.tmSwitchTab('events'); }, 120);
-        return;
+        view.innerHTML = typeof viewEventProjects === 'function' ? viewEventProjects() : '<div style="padding:40px;text-align:center;color:var(--muted);">Loading Event Projects...</div>';
       }
       else if (route === 'announcements') view.innerHTML = viewAnnouncements();
       else if (route === 'growth') view.innerHTML = viewGrowth();
@@ -5251,7 +5249,7 @@
         : route === 'tasks' ? 'Task Manager'
           : route === 'add' ? 'Add Link'
             : route === 'manage' ? 'Manage All Links'
-              : route === 'events' ? 'Events'
+              : route === 'events' ? 'Event Projects'
                 : route === 'announcements' ? 'Announcements'
                   : route === 'growth' ? 'Growth Corner'
                     : route === 'eoq' ? 'Employee of the Quarter'
@@ -8994,6 +8992,18 @@
               $('#view').innerHTML = viewTasks();
             }
             if (typeof initTasksView === 'function') initTasksView();
+          }, 150);
+        }
+      }
+      if (route === 'events') {
+        if (typeof initEventsView === 'function') {
+          initEventsView();
+        } else {
+          setTimeout(() => {
+            if (typeof viewEventProjects === 'function' && $('#view').innerHTML.includes('Loading Event Projects')) {
+              $('#view').innerHTML = viewEventProjects();
+            }
+            if (typeof initEventsView === 'function') initEventsView();
           }, 150);
         }
       }
