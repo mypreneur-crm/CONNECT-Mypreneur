@@ -354,7 +354,126 @@ function canEditCategory(user, category) {
   return Boolean(user && user.role === 'admin');
 }
 
-function isAdmin(user) { return Boolean(user && user.role === 'admin'); }
+function isAdmin(user) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.isSuperAdmin || user.isServiceAdmin) return true;
+  if (Array.isArray(user.sourceRoles) && user.sourceRoles.some(r => {
+    const s = String(r || '').toLowerCase().trim();
+    return s === 'admin' || s === 'super admin' || s === 'super_admin' || s === 'service admin' || s === 'service_admin';
+  })) return true;
+  return false;
+}
+
+const CONNECT_MENU_ITEMS = Object.freeze([
+  { id: 'dashboard', label: 'Dashboard', category: 'General', description: 'Main portal dashboard with calendar, quick stats and updates' },
+  { id: 'tasks', label: 'Task Manager', category: 'Productivity', description: 'Internal tasks, projects, daily logs and deliverables' },
+  { id: 'employee_contact', label: 'Employee Contacts', category: 'Company', description: 'Directory of all active employee contacts' },
+  { id: 'eoq', label: 'Employee of the Quarter', category: 'Recognition', description: 'Quarterly employee nominations and recognition' },
+  { id: 'monthly1on1', label: 'Monthly Connect', category: 'Reviews', description: 'Monthly 1:1 meeting reviews and submissions' },
+  { id: 'announcements', label: 'Announcements', category: 'Company', description: 'Company-wide announcements and notices' },
+  { id: 'policies', label: 'Policies', category: 'Resources', description: 'Company policies, handbooks and guidelines' },
+  { id: 'events', label: 'Events', category: 'Company', description: 'Upcoming corporate events and event projects' },
+  { id: 'sales', label: 'Sales Team', category: 'Department Links', description: 'Sales team resources, links and documents' },
+  { id: 'operations', label: 'Operations Team', category: 'Department Links', description: 'Operations team resources, links and documents' },
+  { id: 'hr', label: 'HR Team', category: 'Department Links', description: 'Human resources team resources and links' },
+  { id: 'digital', label: 'Digital Team', category: 'Department Links', description: 'Digital & Marketing team links and documents' },
+  { id: 'growth', label: 'Growth Corner', category: 'Feedback', description: 'Anonymous feedback and constructive growth inputs' },
+  { id: 'manage', label: 'Manage All Links', category: 'Admin Tools', description: 'Administrative link management across categories' },
+  { id: 'add', label: 'Add Link', category: 'Admin Tools', description: 'Create and upload new resources or external links' }
+]);
+
+const DEFAULT_ROLE_MENU_PERMISSIONS = Object.freeze({
+  'ADMIN': {
+    dashboard: true, tasks: true, employee_contact: true, eoq: true, monthly1on1: true,
+    announcements: true, policies: true, events: true, sales: true, operations: true,
+    hr: true, digital: true, growth: true, manage: true, add: true
+  },
+  'SERVICE ADMIN': {
+    dashboard: true, tasks: true, employee_contact: true, eoq: true, monthly1on1: true,
+    announcements: true, policies: true, events: true, sales: true, operations: true,
+    hr: true, digital: true, growth: true, manage: true, add: true
+  },
+  'EMPLOYEE': {
+    dashboard: true, tasks: true, employee_contact: true, eoq: true, monthly1on1: true,
+    announcements: true, policies: true, events: true, sales: false, operations: false,
+    hr: false, digital: false, growth: true, manage: false, add: false
+  },
+  'HR ADMIN': {
+    dashboard: true, tasks: true, employee_contact: true, eoq: true, monthly1on1: true,
+    announcements: true, policies: true, events: true, sales: false, operations: false,
+    hr: true, digital: false, growth: true, manage: false, add: false
+  },
+  'SALES ADMIN': {
+    dashboard: true, tasks: true, employee_contact: true, eoq: true, monthly1on1: true,
+    announcements: true, policies: true, events: true, sales: true, operations: false,
+    hr: false, digital: false, growth: true, manage: false, add: false
+  },
+  'OPERATION ADMIN': {
+    dashboard: true, tasks: true, employee_contact: true, eoq: true, monthly1on1: true,
+    announcements: true, policies: true, events: true, sales: false, operations: true,
+    hr: false, digital: false, growth: true, manage: false, add: false
+  },
+  'Reporting Manager': {
+    dashboard: true, tasks: true, employee_contact: true, eoq: true, monthly1on1: true,
+    announcements: true, policies: true, events: true, sales: false, operations: false,
+    hr: false, digital: false, growth: true, manage: false, add: false
+  }
+});
+
+async function getAllRoleMenuPermissions() {
+  try {
+    const rows = await db.all('SELECT role_name, menu_key, is_visible FROM connect_role_menu_permissions');
+    const result = {};
+    for (const row of rows || []) {
+      if (!result[row.role_name]) result[row.role_name] = {};
+      result[row.role_name][row.menu_key] = Boolean(row.is_visible);
+    }
+    return result;
+  } catch (err) {
+    console.warn('getAllRoleMenuPermissions error:', err.message);
+    return {};
+  }
+}
+
+function resolveEffectiveRolePermissions(roleName, dbPermissions) {
+  const defaults = DEFAULT_ROLE_MENU_PERMISSIONS[roleName] || DEFAULT_ROLE_MENU_PERMISSIONS['EMPLOYEE'] || {};
+  const custom = dbPermissions ? (dbPermissions[roleName] || {}) : {};
+  const effective = {};
+  for (const item of CONNECT_MENU_ITEMS) {
+    effective[item.id] = typeof custom[item.id] === 'boolean' ? custom[item.id] : Boolean(defaults[item.id]);
+  }
+  return effective;
+}
+
+async function getUserMenuPermissions(user) {
+  if (!user) return {};
+  const dbPermissions = await getAllRoleMenuPermissions();
+  const sourceRoles = Array.isArray(user.sourceRoles) && user.sourceRoles.length > 0
+    ? [...user.sourceRoles]
+    : [];
+
+  if (isAdmin(user) && !sourceRoles.some(r => String(r).toUpperCase() === 'ADMIN')) {
+    sourceRoles.unshift('ADMIN');
+  }
+  if (!sourceRoles.length) {
+    sourceRoles.push('EMPLOYEE');
+  }
+
+  const merged = {};
+  for (const item of CONNECT_MENU_ITEMS) {
+    merged[item.id] = false;
+  }
+  for (const rName of sourceRoles) {
+    const roleEff = resolveEffectiveRolePermissions(rName, dbPermissions);
+    for (const item of CONNECT_MENU_ITEMS) {
+      if (roleEff[item.id]) {
+        merged[item.id] = true;
+      }
+    }
+  }
+  return merged;
+}
 
 function securityHeaders(res, isApi = false) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -850,14 +969,15 @@ async function generateNextEoqAppCode(db, year, quarter) {
 }
 
 async function bootstrapPayload(auth) {
-  const [links, eventRows, announcementRows, feedbackRows] = await Promise.all([
+  const [links, eventRows, announcementRows, feedbackRows, menuPermissions] = await Promise.all([
     listVisibleLinks(auth.user),
     db.all(`SELECT id,title,date,time,type,location,notes,created_at,updated_at
       FROM events ORDER BY date ASC,time ASC,created_at ASC`),
     db.all(`SELECT id,title,date,time,body,kind,link,file_name,file_type,file_size,author,created_at,updated_at
       FROM announcements ORDER BY date DESC,time DESC,created_at DESC`),
     db.all(`SELECT id,strengths,improvements,suggestions,is_read,created_at
-      FROM annonymous_message WHERE to_user_id=? ORDER BY created_at DESC`, [auth.user.id])
+      FROM annonymous_message WHERE to_user_id=? ORDER BY created_at DESC`, [auth.user.id]),
+    getUserMenuPermissions(auth.user)
   ]);
   return {
     user: auth.user,
@@ -867,6 +987,7 @@ async function bootstrapPayload(auth) {
     announcements: announcementRows.map(serializeAnnouncement),
     feedback: (feedbackRows || []).map(serializeFeedback),
     categories: CATEGORIES,
+    menuPermissions,
     serverTime: nowIso()
   };
 }
@@ -1061,6 +1182,57 @@ async function handleApi(req, res, url) {
     const auth = await requireAuth(req, res);
     if (!auth) return;
     return sendJson(res, 200, { user: auth.user, csrfToken: auth.csrf });
+  }
+
+  if (method === 'GET' && pathname === '/api/settings/menu-permissions') {
+    const auth = await requireAuth(req, res, { admin: true });
+    if (!auth) return;
+    const [roles, dbPermissions] = await Promise.all([
+      db.all('SELECT role_id, role_name, description FROM roles ORDER BY role_id ASC'),
+      getAllRoleMenuPermissions()
+    ]);
+    const rolePermissions = {};
+    for (const r of roles) {
+      rolePermissions[r.role_name] = resolveEffectiveRolePermissions(r.role_name, dbPermissions);
+    }
+    return sendJson(res, 200, {
+      roles,
+      menuItems: CONNECT_MENU_ITEMS,
+      rolePermissions
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/settings/menu-permissions') {
+    const auth = await requireAuth(req, res, { admin: true, csrf: true });
+    if (!auth) return;
+    const body = await readJson(req);
+    const roleName = cleanText(body.role_name, 100, true);
+    const permissions = body.permissions;
+    if (!roleName || !permissions || typeof permissions !== 'object') {
+      return sendError(res, 400, 'Invalid role name or permissions data.', 'VALIDATION');
+    }
+    const roleExists = await db.get('SELECT role_id FROM roles WHERE role_name = ?', [roleName]);
+    if (!roleExists) {
+      return sendError(res, 404, `Role '${roleName}' not found.`, 'NOT_FOUND');
+    }
+
+    for (const item of CONNECT_MENU_ITEMS) {
+      if (typeof permissions[item.id] === 'boolean') {
+        const isVisible = permissions[item.id] ? 1 : 0;
+        await db.run(
+          `INSERT INTO connect_role_menu_permissions (role_name, menu_key, is_visible)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE is_visible = VALUES(is_visible), updated_at = CURRENT_TIMESTAMP`,
+          [roleName, item.id, isVisible]
+        );
+      }
+    }
+    const updatedUserPermissions = await getUserMenuPermissions(auth.user);
+    return sendJson(res, 200, {
+      ok: true,
+      message: `Menu permissions for '${roleName}' updated successfully.`,
+      userMenuPermissions: updatedUserPermissions
+    });
   }
 
   if (method === 'POST' && pathname === '/api/links') {

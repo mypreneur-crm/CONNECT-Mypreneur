@@ -4788,7 +4788,7 @@
 
   <div id="toast" class="toast" role="status"></div>
 
-  <script src="/tasks-app.js?v=20261126_01"></script>
+  <script src="/tasks-app.js?v=20261126_02"></script>
   <script src="/messenger-app.js?v=20261119_01"></script>
 
   <script>
@@ -4828,7 +4828,8 @@
       { id: "digital", label: "Digital Team", icon: "monitor", category: "Digital Team" },
       { id: "growth", label: "Growth Corner", icon: "message" },
       { id: "manage", label: "Manage All Links", icon: "list" },
-      { id: "add", label: "Add Link", icon: "plus" }
+      { id: "add", label: "Add Link", icon: "plus" },
+      { id: "settings", label: "Settings", icon: "cog" }
     ];
 
     /* 5. Company holidays 2026 (orange on the calendar) */
@@ -4941,6 +4942,7 @@
       events = Array.isArray(data.events) ? data.events : [];
       announcements = Array.isArray(data.announcements) ? data.announcements : [];
       feedback = Array.isArray(data.feedback) ? data.feedback : [];
+      window.userMenuPermissions = data.menuPermissions || null;
       return data;
     }
 
@@ -4951,6 +4953,7 @@
     let feedback = [];                                // anonymous growth corner feedback
     let activeEmployees = [];                         // cached employee list for feedback form
     let session = null;                               // current login session
+    window.userMenuPermissions = null;                // dynamic role menu permissions
 
     const ROUTE_CATEGORY = { policies: "Policies", sales: "Sales Team", operations: "Operations Team", hr: "HR Team", digital: "Digital Team" };
     const CATEGORY_ROUTE = Object.fromEntries(Object.entries(ROUTE_CATEGORY).map(([r, c]) => [c, r]));
@@ -4970,7 +4973,15 @@
     const ROLE_LABEL = {
       admin: "Administrator", hr_admin: "HR Admin", team_admin: "Team Admin", member: "Team Member"
     };
-    const isAdmin = () => !!session && session.role === "admin";
+    const isAdmin = () => !!session && (
+      session.role === "admin" ||
+      Boolean(session.isSuperAdmin) ||
+      Boolean(session.isServiceAdmin) ||
+      (Array.isArray(session.sourceRoles) && session.sourceRoles.some(r => {
+        const s = String(r || '').toLowerCase().trim();
+        return s === 'admin' || s === 'super admin' || s === 'super_admin' || s === 'service admin' || s === 'service_admin';
+      }))
+    );
 
     /* Which category pages can this user OPEN? */
     function canSeeCategory(cat) {
@@ -4998,6 +5009,10 @@
     /* Can this user open this route at all? */
     function canSeeRoute(r) {
       if (!session) return false;
+      if (r === "settings") return isAdmin();
+      if (window.userMenuPermissions && typeof window.userMenuPermissions[r] === 'boolean') {
+        return window.userMenuPermissions[r];
+      }
       if (r === "dashboard" || r === "tasks" || r === "events" || r === "announcements" || r === "growth" || r === "eoq" || r === "employee_contact" || r === "monthly1on1") return true;
       if (ROUTE_CATEGORY[r]) return canSeeCategory(ROUTE_CATEGORY[r]);
       if (r === "manage") return isAdmin();
@@ -5212,7 +5227,7 @@
          sent back to the dashboard. location.replace() is used instead of setting
          location.hash so the blocked address does NOT become a history entry —
          otherwise the browser Back button gets stuck bouncing on the dashboard. */
-      const known = ['dashboard', 'tasks', 'events', 'announcements', 'manage', 'add', 'growth', 'eoq', 'employee_contact', 'monthly1on1'].includes(route) || !!ROUTE_CATEGORY[route];
+      const known = ['dashboard', 'tasks', 'events', 'announcements', 'manage', 'add', 'growth', 'eoq', 'employee_contact', 'monthly1on1', 'settings'].includes(route) || !!ROUTE_CATEGORY[route];
       if (route !== 'dashboard' && (!known || !canSeeRoute(route))) {
         toast(known ? 'You do not have access to that section' : 'That page does not exist');
         goReplace('dashboard');
@@ -5239,6 +5254,9 @@
         view.innerHTML = viewMonthly1on1Loading();
         load1on1Dashboard().then(() => { if (currentRoute() === 'monthly1on1') render1on1View(); });
       }
+      else if (route === 'settings') {
+        view.innerHTML = viewSettings();
+      }
       else if (ROUTE_CATEGORY[route]) view.innerHTML = viewCategory(ROUTE_CATEGORY[route]);
       else { goReplace('dashboard'); return; }
       renderSidebar();
@@ -5255,7 +5273,8 @@
                     : route === 'eoq' ? 'Employee of the Quarter'
                       : route === 'employee_contact' ? 'Employee Contacts'
                         : route === 'monthly1on1' ? 'Monthly Connect'
-                          : (ROUTE_CATEGORY[route] || 'Portal');
+                          : route === 'settings' ? 'Settings'
+                            : (ROUTE_CATEGORY[route] || 'Portal');
       document.title = label + ' — Mypreneur Connect';
       window.scrollTo({ top: 0 });
     }
@@ -8981,8 +9000,286 @@
     $('#fbClose').innerHTML = ic('x', 'width:17px;height:17px');
     $('#fbOverlay').addEventListener('click', e => { if (e.target === $('#fbOverlay')) closeFbModal(); });
 
+    /* ---------- Settings: Role-Specific Menu Configuration ---------- */
+    let settingsRoles = [];
+    let settingsMenuItems = [];
+    let settingsRolePermissions = {};
+    let settingsActiveRole = '';
+    let settingsLoading = false;
+    let settingsSaving = false;
+
+    function viewSettings() {
+      if (!isAdmin()) {
+        return `<div class="page-head">
+          <div class="page-icon" style="background:#EF4444">${ic('shield')}</div>
+          <div><h2>Settings</h2><p>Access Denied. Only administrators can access portal settings.</p></div>
+        </div>${roNote('Administrator access is required to view or modify portal settings.')}`;
+      }
+
+      return `
+        <div class="page-head" style="margin-bottom:24px;">
+          <div class="page-icon" style="background:linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)">${ic('cog')}</div>
+          <div>
+            <h2>Settings &amp; Role Menu Configuration</h2>
+            <p>Configure which sidebar menus are visible and accessible for each role across Connect.</p>
+          </div>
+        </div>
+
+        <div id="settingsContainer" style="max-width:1200px; margin:0 auto;">
+          <div id="settingsContent" style="min-height:300px; display:flex; align-items:center; justify-content:center; color:var(--muted);">
+            <div style="text-align:center; padding:50px;">
+              <div style="width:36px; height:36px; border:3px solid var(--border); border-top-color:var(--cyan); border-radius:50%; animation:spin 1s linear infinite; margin:0 auto 14px;"></div>
+              <div>Loading role configurations...</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function initSettingsView() {
+      if (!isAdmin()) {
+        toast('Access denied. Admin privileges required.');
+        goReplace('dashboard');
+        return;
+      }
+
+      const container = $('#settingsContent');
+      if (!container) return;
+
+      try {
+        settingsLoading = true;
+        const res = await apiRequest('/api/settings/menu-permissions');
+        settingsRoles = Array.isArray(res.roles) ? res.roles : [];
+        settingsMenuItems = Array.isArray(res.menuItems) ? res.menuItems : [];
+        settingsRolePermissions = res.rolePermissions || {};
+
+        if (!settingsActiveRole && settingsRoles.length > 0) {
+          settingsActiveRole = settingsRoles.some(r => r.role_name === 'ADMIN') ? 'ADMIN' : settingsRoles[0].role_name;
+        }
+
+        renderSettingsInterface();
+      } catch (err) {
+        if (container) {
+          container.innerHTML = `
+            <div style="background:#FEF2F2; border:1px solid #FCA5A5; color:#991B1B; padding:20px; border-radius:12px; width:100%; text-align:center;">
+              <div style="font-weight:700; margin-bottom:6px;">Unable to load menu permissions</div>
+              <div style="font-size:13px; margin-bottom:12px;">${esc(err.message)}</div>
+              <button class="btn btn-ghost" onclick="initSettingsView()">Try Again</button>
+            </div>
+          `;
+        }
+      } finally {
+        settingsLoading = false;
+      }
+    }
+
+    function renderSettingsInterface() {
+      const container = $('#settingsContent');
+      if (!container) return;
+
+      const currentRoleObj = settingsRoles.find(r => r.role_name === settingsActiveRole) || { role_name: settingsActiveRole, description: '' };
+      const currentPerms = settingsRolePermissions[settingsActiveRole] || {};
+
+      // Role Tabs HTML
+      const tabsHtml = `
+        <div style="background:#fff; border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:20px; box-shadow:0 2px 8px rgba(0,0,0,0.03);">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+            <div style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; color:var(--muted);">
+              Select Role to Configure
+            </div>
+            <div style="font-size:12px; color:var(--muted);">${settingsRoles.length} Roles available</div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            ${settingsRoles.map(r => {
+              const isActive = r.role_name === settingsActiveRole;
+              return `
+                <button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-ghost'}" data-role="${esc(r.role_name)}" style="border-radius:10px; padding:8px 16px; font-size:13px; font-weight:${isActive ? '700' : '600'};">
+                  ${esc(r.role_name)}
+                </button>
+              `;
+            }).join('')}
+          </div>
+          ${currentRoleObj.description ? `
+            <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); font-size:13px; color:var(--text-sub, #64748B); display:flex; align-items:center; gap:8px;">
+              <span style="font-weight:600; color:var(--text);">Role Scope:</span>
+              <span>${esc(currentRoleObj.description)}</span>
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      // Quick Actions Toolbar
+      const toolbarHtml = `
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px;">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+            <button type="button" class="btn btn-ghost" id="btnEnableAllMenus" style="padding:7px 14px; font-size:12px;">
+              ${ic('check', 'width:14px;height:14px')} Enable All
+            </button>
+            <button type="button" class="btn btn-ghost" id="btnDisableOptionalMenus" style="padding:7px 14px; font-size:12px;">
+              ${ic('x', 'width:14px;height:14px')} Disable All Optional
+            </button>
+            <button type="button" class="btn btn-ghost" id="btnResetRoleMenus" style="padding:7px 14px; font-size:12px;">
+              Reset to Defaults
+            </button>
+          </div>
+          <div>
+            <button type="button" class="btn btn-primary" id="btnSaveMenuSettings" style="padding:9px 24px; font-size:14px;" ${settingsSaving ? 'disabled' : ''}>
+              ${settingsSaving ? 'Saving Changes...' : (ic('check', 'width:16px;height:16px') + ' Save Configuration')}
+            </button>
+          </div>
+        </div>
+      `;
+
+      // Menu Cards Grid
+      const cardsHtml = `
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:14px; margin-bottom:24px;">
+          ${settingsMenuItems.map(item => {
+            const isChecked = Boolean(currentPerms[item.id]);
+            const menuDef = MENU.find(m => m.id === item.id);
+            const iconSvg = ic(menuDef?.icon || 'grid', 'width:18px;height:18px');
+            return `
+              <div class="settings-menu-card" style="background:#fff; border:1.5px solid ${isChecked ? '#38BDF8' : 'var(--border)'}; border-radius:12px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; transition:all .15s ease; box-shadow:${isChecked ? '0 4px 14px rgba(56,182,255,0.1)' : '0 1px 3px rgba(0,0,0,0.02)'};">
+                <div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                      <div style="width:36px; height:36px; border-radius:9px; display:flex; align-items:center; justify-content:center; background:${isChecked ? '#E0F2FE' : '#F1F5F9'}; color:${isChecked ? '#0284C7' : '#64748B'};">
+                        ${iconSvg}
+                      </div>
+                      <div>
+                        <div style="font-weight:700; font-size:14px; color:var(--text);">${esc(item.label)}</div>
+                        <div style="font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase;">${esc(item.category || 'Feature')}</div>
+                      </div>
+                    </div>
+                    <label class="switch" style="position:relative; display:inline-block; width:44px; height:24px; margin:0; flex-shrink:0;">
+                      <input type="checkbox" class="menu-toggle-input" data-menu-id="${esc(item.id)}" ${isChecked ? 'checked' : ''} style="opacity:0; width:0; height:0;">
+                      <span class="slider" style="position:absolute; cursor:pointer; inset:0; background-color:${isChecked ? '#0EA5E9' : '#CBD5E1'}; transition:.2s; border-radius:24px;">
+                        <span style="position:absolute; content:''; height:18px; width:18px; left:${isChecked ? '23px' : '3px'}; bottom:3px; background-color:white; transition:.2s; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,0.25); display:block;"></span>
+                      </span>
+                    </label>
+                  </div>
+                  <p style="font-size:12.5px; color:var(--text-sub, #64748B); line-height:1.45; margin:0 0 10px 0;">
+                    ${esc(item.description)}
+                  </p>
+                </div>
+                <div style="display:flex; align-items:center; justify-content:space-between; padding-top:10px; border-top:1px solid #F1F5F9; font-size:12px;">
+                  <span style="font-weight:600; color:${isChecked ? '#0284C7' : '#94A3B8'}; display:flex; align-items:center; gap:4px;">
+                    <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${isChecked ? '#0EA5E9' : '#CBD5E1'};"></span>
+                    ${isChecked ? 'Visible in Sidebar' : 'Hidden from Role'}
+                  </span>
+                  <span style="font-family:monospace; font-size:11px; color:#94A3B8;">#/${esc(item.id)}</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      container.innerHTML = tabsHtml + toolbarHtml + cardsHtml;
+
+      // Event handlers: Role Tab Switch
+      container.querySelectorAll('button[data-role]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          settingsActiveRole = btn.getAttribute('data-role');
+          renderSettingsInterface();
+        });
+      });
+
+      // Event handlers: Toggle Checkbox
+      container.querySelectorAll('.menu-toggle-input').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const menuId = chk.getAttribute('data-menu-id');
+          if (!settingsRolePermissions[settingsActiveRole]) {
+            settingsRolePermissions[settingsActiveRole] = {};
+          }
+          settingsRolePermissions[settingsActiveRole][menuId] = chk.checked;
+          renderSettingsInterface();
+        });
+      });
+
+      // Enable All
+      const btnEnable = $('#btnEnableAllMenus');
+      if (btnEnable) {
+        btnEnable.addEventListener('click', () => {
+          if (!settingsRolePermissions[settingsActiveRole]) settingsRolePermissions[settingsActiveRole] = {};
+          settingsMenuItems.forEach(item => {
+            settingsRolePermissions[settingsActiveRole][item.id] = true;
+          });
+          renderSettingsInterface();
+        });
+      }
+
+      // Disable Optional
+      const btnDisable = $('#btnDisableOptionalMenus');
+      if (btnDisable) {
+        btnDisable.addEventListener('click', () => {
+          if (!settingsRolePermissions[settingsActiveRole]) settingsRolePermissions[settingsActiveRole] = {};
+          settingsMenuItems.forEach(item => {
+            settingsRolePermissions[settingsActiveRole][item.id] = (item.id === 'dashboard');
+          });
+          renderSettingsInterface();
+        });
+      }
+
+      // Reset to Defaults
+      const btnReset = $('#btnResetRoleMenus');
+      if (btnReset) {
+        btnReset.addEventListener('click', () => {
+          const defaults = {
+            'ADMIN': { dashboard:true, tasks:true, employee_contact:true, eoq:true, monthly1on1:true, announcements:true, policies:true, events:true, sales:true, operations:true, hr:true, digital:true, growth:true, manage:true, add:true },
+            'SERVICE ADMIN': { dashboard:true, tasks:true, employee_contact:true, eoq:true, monthly1on1:true, announcements:true, policies:true, events:true, sales:true, operations:true, hr:true, digital:true, growth:true, manage:true, add:true },
+            'EMPLOYEE': { dashboard:true, tasks:true, employee_contact:true, eoq:true, monthly1on1:true, announcements:true, policies:true, events:true, sales:false, operations:false, hr:false, digital:false, growth:true, manage:false, add:false },
+            'HR ADMIN': { dashboard:true, tasks:true, employee_contact:true, eoq:true, monthly1on1:true, announcements:true, policies:true, events:true, sales:false, operations:false, hr:true, digital:false, growth:true, manage:false, add:false },
+            'SALES ADMIN': { dashboard:true, tasks:true, employee_contact:true, eoq:true, monthly1on1:true, announcements:true, policies:true, events:true, sales:true, operations:false, hr:false, digital:false, growth:true, manage:false, add:false },
+            'OPERATION ADMIN': { dashboard:true, tasks:true, employee_contact:true, eoq:true, monthly1on1:true, announcements:true, policies:true, events:true, sales:false, operations:true, hr:false, digital:false, growth:true, manage:false, add:false },
+            'Reporting Manager': { dashboard:true, tasks:true, employee_contact:true, eoq:true, monthly1on1:true, announcements:true, policies:true, events:true, sales:false, operations:false, hr:false, digital:false, growth:true, manage:false, add:false }
+          };
+          const def = defaults[settingsActiveRole] || defaults['EMPLOYEE'];
+          settingsRolePermissions[settingsActiveRole] = { ...def };
+          renderSettingsInterface();
+          toast('Reset ' + settingsActiveRole + ' to default permissions');
+        });
+      }
+
+      // Save Changes
+      const btnSave = $('#btnSaveMenuSettings');
+      if (btnSave) {
+        btnSave.addEventListener('click', async () => {
+          if (settingsSaving) return;
+          settingsSaving = true;
+          btnSave.disabled = true;
+          btnSave.textContent = 'Saving Changes...';
+          try {
+            const perms = settingsRolePermissions[settingsActiveRole] || {};
+            const res = await apiRequest('/api/settings/menu-permissions', {
+              method: 'POST',
+              body: {
+                role_name: settingsActiveRole,
+                permissions: perms
+              }
+            });
+            toast(res.message || 'Configuration saved successfully');
+            if (res.userMenuPermissions) {
+              window.userMenuPermissions = res.userMenuPermissions;
+              renderSidebar();
+            }
+          } catch (err) {
+            toast('Failed to save: ' + err.message);
+          } finally {
+            settingsSaving = false;
+            if (btnSave) {
+              btnSave.disabled = false;
+              renderSettingsInterface();
+            }
+          }
+        });
+      }
+    }
+
     /* ---------- Wiring after each render ---------- */
     function afterRender(route) {
+      if (route === 'settings') {
+        initSettingsView();
+      }
       if (route === 'tasks') {
         if (typeof initTasksView === 'function') {
           initTasksView();
